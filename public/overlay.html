@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Now Playing Overlay</title>
+<style>
+  :root {
+    --accent: #ff9632; --accent2: #ffd27a; --text: #f3e2c8; --muted: #c58a4c;
+    --panel: rgba(13, 8, 5, 0.7); --border: 2px; --radius: 12px; --glow: 0.45;
+    --font: "Bahnschrift", "Segoe UI", Arial, sans-serif;
+  }
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; }
+  body.preview { background: transparent; }
+
+  #panel {
+    position: absolute; box-sizing: border-box;
+    padding: 14px 16px 12px;
+    background: var(--panel);
+    border: var(--border) solid var(--accent);
+    border-radius: var(--radius);
+    box-shadow: 0 0 calc(36px * var(--glow)) var(--accentGlow), inset 0 0 18px var(--accent12);
+    font-family: var(--font);
+    color: var(--text);
+    transition: opacity .8s ease;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  #panel.hidden { opacity: 0; }
+  body.preview #panel.hidden { opacity: .3; }
+
+  #top { display: flex; gap: 14px; align-items: center; min-width: 0; }
+  #artBox {
+    flex: 0 0 auto; width: 92px; height: 92px; border-radius: calc(var(--radius) * .6);
+    overflow: hidden; position: relative;
+    background: var(--artBg);
+    box-shadow: 0 0 0 1px var(--accent50);
+  }
+  #artBox img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity .6s ease; }
+  #artBox svg { position: absolute; inset: 22px; width: 48px; height: 48px; color: var(--accent); opacity: .8; }
+  #panel.noArt #artBox { display: none; }
+
+  #text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; transition: opacity .35s ease; }
+  #text.swap { opacity: 0; }
+  .line { overflow: hidden; white-space: nowrap; position: relative; }
+  .line span { display: inline-block; padding-right: 0; }
+  .line.scroll span { animation: marquee var(--dur, 12s) linear infinite; padding-right: 60px; }
+  @keyframes marquee { 0%, 15% { transform: translateX(0); } 85%, 100% { transform: translateX(var(--shift)); } }
+
+  #label { font-size: 12px; letter-spacing: 3px; text-transform: uppercase; color: var(--muted); }
+  #title { font-size: 23px; font-weight: 700; line-height: 1.2; text-shadow: 0 0 10px var(--accent35); }
+  #artist { font-size: 17px; line-height: 1.2; color: var(--text); opacity: .9; }
+  #album { font-size: 14px; line-height: 1.2; color: var(--muted); font-style: italic; }
+  .gone { display: none !important; }
+
+  #bars { display: block; width: 100%; }
+</style>
+</head>
+<body>
+<div id="panel" class="hidden">
+  <div id="top">
+    <div id="artBox">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      <img id="art" alt="" style="opacity:0">
+    </div>
+    <div id="text">
+      <div id="label" class="line"><span></span></div>
+      <div id="title" class="line"><span></span></div>
+      <div id="artist" class="line"><span></span></div>
+      <div id="album" class="line"><span></span></div>
+    </div>
+  </div>
+  <canvas id="bars"></canvas>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const panel = $('panel'), canvas = $('bars'), ctx = canvas.getContext('2d');
+const isPreview = new URLSearchParams(location.search).has('preview');
+if (isPreview) document.body.classList.add('preview');
+
+let S = null;                 // settings
+let track = null;             // current track message
+let bands = new Float32Array(64);
+let lastBandsAt = 0;
+let idleSince = performance.now();
+
+/* ---------- settings ---------- */
+function applySettings(s) {
+  S = s;
+  const r = document.documentElement.style;
+  r.setProperty('--accent', s.accent);
+  r.setProperty('--accent2', s.accent2);
+  r.setProperty('--text', s.textColor);
+  r.setProperty('--muted', s.mutedColor);
+  const hex = s.panelColor.replace('#', '');
+  const [pr, pg, pb] = [0, 2, 4].map(i => parseInt(hex.substr(i, 2), 16));
+  r.setProperty('--panel', `rgba(${pr},${pg},${pb},${s.panelOpacity})`);
+  r.setProperty('--border', s.borderWidth + 'px');
+  r.setProperty('--radius', s.radius + 'px');
+  r.setProperty('--glow', s.glow);
+  const [ar, ag, ab] = [1, 3, 5].map(i => parseInt(s.accent.substr(i, 2), 16));
+  const a = (o) => `rgba(${ar},${ag},${ab},${o})`;
+  r.setProperty('--accentGlow', a(s.glow));
+  r.setProperty('--accent12', a(0.12));
+  r.setProperty('--accent35', a(0.35));
+  r.setProperty('--accent50', a(0.5));
+  r.setProperty('--artBg', `rgb(${Math.round(ar*.14)},${Math.round(ag*.14)},${Math.round(ab*.14)})`);
+  r.setProperty('--font', `"${s.font}", "Segoe UI", Arial, sans-serif`);
+
+  panel.style.width = s.width + 'px';
+  panel.style.left = panel.style.right = panel.style.top = panel.style.bottom = '';
+  const [v, h] = s.anchor.split('-');
+  panel.style[v] = s.offsetY + 'px';
+  panel.style[h] = s.offsetX + 'px';
+  panel.style.transformOrigin = `${v} ${h}`;
+  panel.style.transform = `scale(${s.scale})`;
+  canvas.style.height = s.barHeight + 'px';
+  render();
+}
+
+/* ---------- track text ---------- */
+function splitTitle(t) {
+  // Turns "Artist - Song" (common on YouTube) into separate fields
+  let title = (t.title || '').trim(), artist = (t.artist || '').trim();
+  if (S.splitDashTitles && !t.album) {
+    const m = title.match(/^(.+?)\s+[-–—|]\s+(.+)$/);
+    if (m) { artist = m[1].trim(); title = m[2].trim(); }
+  }
+  title = title.replace(/\s*[\(\[](official|lyric|music|audio|hd|4k|visualizer|visualiser)[^\)\]]*[\)\]]/ig, '').trim();
+  artist = artist.replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').trim();
+  return { title, artist, album: (t.album || '').trim() };
+}
+
+function setLine(el, text) {
+  const span = el.querySelector('span');
+  if (span.textContent === text && el.dataset.w === String(el.clientWidth)) return;
+  el.dataset.w = String(el.clientWidth);
+  span.textContent = text;
+  el.classList.remove('scroll');
+  el.style.removeProperty('--shift');
+  requestAnimationFrame(() => {
+    const over = span.scrollWidth - el.clientWidth;
+    if (over > 4) {
+      el.classList.add('scroll');
+      el.style.setProperty('--shift', `-${over + 8}px`);
+      el.style.setProperty('--dur', `${Math.max(8, over / 25 + 6)}s`);
+    }
+  });
+}
+
+function isPlaying() { return track && track.status === 'Playing' && (track.title || track.artist); }
+
+function render() {
+  if (!S) return;
+  const playing = isPlaying();
+  const info = track && (track.title || track.artist) ? splitTitle(track) : null;
+
+  $('label').classList.toggle('gone', !S.showLabel);
+  setLine($('label'), S.label);
+
+  if (info && playing) {
+    setLine($('title'), info.title || info.artist);
+    setLine($('artist'), info.title ? info.artist : '');
+    setLine($('album'), info.album);
+    $('artist').classList.toggle('gone', !S.showArtist || !info.artist || !info.title);
+    $('album').classList.toggle('gone', !S.showAlbum || !info.album);
+  } else {
+    setLine($('title'), S.idleText);
+    $('artist').classList.add('gone');
+    $('album').classList.add('gone');
+  }
+
+  const art = $('art');
+  const hasArt = playing && track.art;
+  if (hasArt && art.dataset.src !== track.art) {
+    art.style.opacity = 0;
+    const img = new Image();
+    img.onload = () => { art.src = track.art; art.dataset.src = track.art; art.style.opacity = 1; };
+    img.src = track.art;
+  } else if (!hasArt) { art.style.opacity = 0; art.dataset.src = ''; }
+  panel.classList.toggle('noArt', !S.showArt);
+  sizeCanvas();
+}
+
+function onTrack(t) {
+  const prev = track ? [track.title, track.artist, track.album, track.status, (track.art || '').length].join('|') : '';
+  const now = [t.title, t.artist, t.album, t.status, (t.art || '').length].join('|');
+  if (isPlaying()) idleSince = performance.now();
+  track = t;
+  if (t.status === 'Playing') idleSince = performance.now();
+  if (prev === now) return;
+  const text = $('text');
+  text.classList.add('swap');
+  setTimeout(() => { render(); text.classList.remove('swap'); }, prev ? 350 : 0);
+}
+
+/* ---------- bars ---------- */
+let display = new Float32Array(40);
+function sizeCanvas() {
+  const w = Math.round(canvas.clientWidth), h = Math.round(canvas.clientHeight);
+  if (w && (canvas.width !== w || canvas.height !== h)) { canvas.width = w; canvas.height = h; }
+}
+
+function resample(src, n) {
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * src.length, b = ((i + 1) / n) * src.length;
+    let sum = 0, cnt = 0, peak = 0;
+    for (let k = Math.floor(a); k < Math.max(Math.floor(a) + 1, Math.ceil(b)); k++) { const v = src[Math.min(src.length - 1, k)]; sum += v; cnt++; if (v > peak) peak = v; }
+    out[i] = (sum / cnt) * 0.6 + peak * 0.4;
+  }
+  return out;
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (S) {
+    if (display.length !== S.barCount) display = new Float32Array(S.barCount);
+    // decay to zero if the app stops sending
+    if (now - lastBandsAt > 300) bands = bands.map(v => v * 0.9);
+    const lv = resample(bands, S.barCount);
+    for (let i = 0; i < lv.length; i++) {
+      const v = Math.min(1, Math.pow(lv[i], 1.15) * S.sensitivity);
+      display[i] = Math.max(v, display[i] - S.fallSpeed * dt);
+    }
+    draw();
+
+    // hide when idle
+    if (isPlaying()) idleSince = now;
+    const idleFor = (now - idleSince) / 1000;
+    const hide = S.hideWhenIdle && idleFor > S.idleSeconds;
+    panel.classList.toggle('hidden', hide);
+  }
+  requestAnimationFrame(frame);
+}
+
+function draw() {
+  sizeCanvas();
+  const W = canvas.width, H = canvas.height, n = display.length;
+  ctx.clearRect(0, 0, W, H);
+  if (!W) return;
+  const gap = Math.max(2, Math.round(W / n * 0.28));
+  const bw = (W - gap * (n - 1)) / n;
+  const g = ctx.createLinearGradient(0, H, 0, 0);
+  g.addColorStop(0, S.accent); g.addColorStop(1, S.accent2);
+  ctx.fillStyle = g;
+  ctx.shadowColor = S.accent; ctx.shadowBlur = 6 * S.glow * 2;
+  for (let i = 0; i < n; i++) {
+    const x = i * (bw + gap), h = Math.max(2, display[i] * H);
+    if (S.barStyle === 'segmented') {
+      const seg = 4, sg = 2, step = seg + sg, cnt = Math.max(1, Math.floor(h / step));
+      for (let s = 0; s < cnt; s++) ctx.fillRect(x, H - (s + 1) * step + sg, bw, seg);
+    } else {
+      ctx.fillRect(x, H - h, bw, h);
+    }
+  }
+}
+
+/* ---------- connection ---------- */
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === 'b') { bands = Float32Array.from(m.d, v => v / 255); lastBandsAt = performance.now(); }
+    else if (m.t === 'settings') applySettings(m.s);
+    else if (m.t === 'track') onTrack(m);
+  };
+  ws.onclose = () => setTimeout(connect, 1500);
+}
+connect();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

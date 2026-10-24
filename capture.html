@@ -1,0 +1,124 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>capture</title></head>
+<body>
+<script>
+// Hidden window: captures the PC's sound (or a chosen input device) and turns it into 64 bands.
+const BANDS = 64, MIN_HZ = 40, MAX_HZ = 16000;
+const PORT = new URLSearchParams(location.search).get('port') || '8765';
+
+let ctx = null, stream = null, timer = null, levelTimer = null;
+let wantDevice = null;      // '' = whole PC, otherwise an input deviceId
+let running = null;         // what is currently running
+let peakSinceReport = 0;
+
+function stopAll() {
+  clearInterval(timer); clearInterval(levelTimer);
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  if (ctx) ctx.close().catch(() => {});
+  stream = null; ctx = null; running = null;
+}
+
+async function listDevices() {
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices())
+      .filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications')
+      .map(d => ({ id: d.deviceId, label: d.label || 'Input device' }));
+    window.capture.devices(devs);
+  } catch (_) {}
+}
+
+async function openStream(device) {
+  if (!device) {
+    // Whole PC (Windows loopback). Keep the tiny video track alive: on some systems
+    // stopping it also silences the loopback audio.
+    const s = await navigator.mediaDevices.getDisplayMedia({
+      audio: true,
+      video: { width: { max: 64 }, height: { max: 36 }, frameRate: { max: 1 } },
+    });
+    if (!s.getAudioTracks().length) throw new Error('Windows did not provide a system audio track');
+    return s;
+  }
+  return navigator.mediaDevices.getUserMedia({
+    audio: { deviceId: { exact: device }, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
+}
+
+async function start(device) {
+  stopAll();
+  running = device;
+  try {
+    stream = await openStream(device);
+    if (running !== device) { stream.getTracks().forEach(t => t.stop()); return; }
+    const tracks = stream.getAudioTracks();
+
+    ctx = new AudioContext();
+    if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+    const src = ctx.createMediaStreamSource(new MediaStream(tracks));
+    const an = ctx.createAnalyser();
+    an.fftSize = 4096;
+    an.smoothingTimeConstant = 0.55;
+    an.minDecibels = -90;
+    an.maxDecibels = -25;
+    src.connect(an);
+    const mute = ctx.createGain(); mute.gain.value = 0;
+    an.connect(mute); mute.connect(ctx.destination);
+
+    const freq = new Uint8Array(an.frequencyBinCount);
+    const wave = new Float32Array(an.fftSize);
+    const nyq = ctx.sampleRate / 2;
+    const edges = [];
+    for (let b = 0; b <= BANDS; b++) {
+      const hz = MIN_HZ * Math.pow(MAX_HZ / MIN_HZ, b / BANDS);
+      edges.push(Math.min(freq.length - 1, Math.max(1, Math.round(hz / nyq * freq.length))));
+    }
+
+    tracks[0].addEventListener('ended', () => { window.capture.status('the audio stream ended, retrying'); retry(); });
+    window.capture.status('ok');
+    listDevices();
+
+    timer = setInterval(() => {
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      an.getByteFrequencyData(freq);
+      an.getFloatTimeDomainData(wave);
+      for (let i = 0; i < wave.length; i += 8) { const a = Math.abs(wave[i]); if (a > peakSinceReport) peakSinceReport = a; }
+      const out = new Array(BANDS);
+      for (let b = 0; b < BANDS; b++) {
+        const lo = edges[b], hi = Math.max(edges[b + 1], lo + 1);
+        let sum = 0, peak = 0;
+        for (let k = lo; k < hi; k++) { sum += freq[k]; if (freq[k] > peak) peak = freq[k]; }
+        const tilt = 1 + (b / BANDS) * 0.35;
+        out[b] = Math.min(255, Math.round(((sum / (hi - lo)) * 0.6 + peak * 0.4) * tilt));
+      }
+      window.capture.send(out);
+    }, 16);
+
+    // report the sound level once a second so the app can show it
+    levelTimer = setInterval(() => {
+      window.capture.level({ level: Math.min(100, Math.round(peakSinceReport * 100)), state: ctx ? ctx.state : 'none', source: device ? 'device' : 'pc' });
+      peakSinceReport = 0;
+    }, 1000);
+  } catch (e) {
+    window.capture.status(String(e && e.message || e));
+    listDevices();
+    retry();
+  }
+}
+
+let retryTimer = null;
+function retry() { clearTimeout(retryTimer); retryTimer = setTimeout(() => start(wantDevice || ''), 5000); }
+
+// follow the "audio source" setting from the app
+function connect() {
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t !== 'settings') return;
+    const dev = m.s.audioDevice || '';
+    if (dev !== wantDevice) { wantDevice = dev; window.capture.status('starting'); start(dev); }
+  };
+  ws.onclose = () => setTimeout(connect, 1500);
+}
+navigator.mediaDevices.addEventListener('devicechange', listDevices);
+connect();
+</script>
+</body></html>

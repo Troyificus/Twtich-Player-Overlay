@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Now Playing Overlay</title>
+<style>
+  :root {
+    --bg: #14100d; --card: #1e1814; --line: #3a2d22; --text: #f1e6d8; --muted: #b59a80;
+    --accent: #ff9632; --ok: #7ccf6a; --warn: #f0c040; --bad: #ff6a5a;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 18px 16px 40px; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  .sub { color: var(--muted); margin: 0 0 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+
+  .url { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .url code { flex: 1 1 260px; background: #0e0b09; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font: 15px Consolas, monospace; color: var(--accent); user-select: all; }
+  button { background: var(--accent); color: #1a0f05; border: 0; border-radius: 6px; padding: 8px 14px; font-weight: 600; cursor: pointer; font-size: 14px; }
+  button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+  button:hover { filter: brightness(1.1); }
+  ol { margin: 10px 0 0; padding-left: 20px; color: var(--muted); }
+  ol b { color: var(--text); font-weight: 600; }
+
+  .status { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; }
+  .dot { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; white-space: nowrap; }
+  .dot::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--warn); }
+  .dot.ok::before { background: var(--ok); } .dot.bad::before { background: var(--bad); }
+  .np { color: var(--muted); overflow-wrap: anywhere; }
+
+  .preview { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; border: 1px solid var(--line);
+    background: repeating-conic-gradient(#2a221c 0 25%, #221b16 0 50%) 0 0 / 24px 24px; }
+  .preview iframe { color-scheme: normal; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; border: 0; transform-origin: 0 0; pointer-events: none; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px 18px; }
+  label.f { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 10px; }
+  label.f > span { color: var(--muted); }
+  label.f input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+  label.f output { font: 12px Consolas, monospace; color: var(--text); }
+  label.f select, label.f input[type=text] { grid-column: 1 / -1; width: 100%; background: #0e0b09; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
+  label.c { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  label.c input { accent-color: var(--accent); width: 16px; height: 16px; }
+  label.col { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+  label.col input { width: 40px; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: none; padding: 0; cursor: pointer; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+  .meterBox { display: grid; gap: 6px; align-content: center; }
+  .meter { height: 10px; border-radius: 5px; background: #0e0b09; border: 1px solid var(--line); overflow: hidden; }
+  #meterFill { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), #ffd27a); transition: width .3s ease; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Now Playing Overlay</h1>
+  <p class="sub">Shows whatever music is playing on this PC, from Spotify, YouTube, Bandcamp, local files or any other player.</p>
+
+  <section class="card">
+    <h2>Add it to your stream</h2>
+    <div class="url"><code id="url">http://127.0.0.1:8765/overlay</code><button id="copy">Copy link</button></div>
+    <ol>
+      <li>In Streamlabs (or OBS), add a <b>Browser Source</b> to your scene.</li>
+      <li>Paste the link into <b>URL</b>, and set <b>Width 1920</b>, <b>Height 1080</b>.</li>
+      <li>Place it above your background, and keep this app open while you stream.</li>
+    </ol>
+  </section>
+
+  <section class="card">
+    <h2>Status</h2>
+    <div class="status">
+      <span class="dot" id="sAudio">Audio</span><span class="np" id="sAudioText">Starting</span>
+      <span class="dot" id="sMedia">Song info</span><span class="np" id="sMediaText">Starting</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Sound for the bars</h2>
+    <div class="grid">
+      <label class="f" style="grid-column: span 2"><span>Listen to</span><i></i>
+        <select id="audioDevice"><option value="">Everything playing on this PC (recommended)</option></select>
+      </label>
+      <div class="meterBox"><span class="np">Sound level</span><div class="meter"><div id="meterFill"></div></div></div>
+    </div>
+    <p class="hint" id="audioHint">If the level stays at zero while music plays, pick another option here. "Stereo Mix" works on many PCs once it is turned on in Windows sound settings.</p>
+  </section>
+
+  <section class="card">
+    <div class="row"><h2>Preview</h2><span class="hint" style="margin:0">Changes apply to your stream straight away.</span></div>
+    <div class="preview" id="preview"><iframe id="frame" src="/overlay?preview=1" title="Overlay preview"></iframe></div>
+  </section>
+
+  <section class="card">
+    <h2>Position and size</h2>
+    <div class="grid" id="gLayout"></div>
+  </section>
+  <section class="card">
+    <h2>What to show</h2>
+    <div class="grid" id="gContent"></div>
+  </section>
+  <section class="card">
+    <h2>Colours and style</h2>
+    <div class="grid" id="gStyle"></div>
+  </section>
+  <section class="card">
+    <h2>Visualiser bars</h2>
+    <div class="grid" id="gBars"></div>
+  </section>
+
+  <div class="row"><span class="hint">Settings are saved automatically.</span><button class="ghost" id="reset">Reset to defaults</button></div>
+</main>
+
+<script>
+const FIELDS = [
+  ['gLayout', 'anchor', 'select', 'Corner', [['bottom-left','Bottom left'],['bottom-right','Bottom right'],['top-left','Top left'],['top-right','Top right']]],
+  ['gLayout', 'offsetX', 'range', 'Distance from side (px)', [0, 900, 1]],
+  ['gLayout', 'offsetY', 'range', 'Distance from top or bottom (px)', [0, 900, 1]],
+  ['gLayout', 'width', 'range', 'Panel width (px)', [300, 1000, 10]],
+  ['gLayout', 'scale', 'range', 'Overall size', [0.5, 2, 0.05]],
+
+  ['gContent', 'showLabel', 'check', 'Show heading'],
+  ['gContent', 'label', 'text', 'Heading text'],
+  ['gContent', 'showArt', 'check', 'Show album art'],
+  ['gContent', 'showArtist', 'check', 'Show artist'],
+  ['gContent', 'showAlbum', 'check', 'Show album'],
+  ['gContent', 'splitDashTitles', 'check', 'Split "Artist - Song" titles (YouTube)'],
+  ['gContent', 'idleText', 'text', 'Text when nothing is playing'],
+  ['gContent', 'hideWhenIdle', 'check', 'Hide the player when nothing is playing'],
+  ['gContent', 'idleSeconds', 'range', 'Hide after (seconds)', [0, 60, 1]],
+
+  ['gStyle', 'accent', 'color', 'Main colour'],
+  ['gStyle', 'accent2', 'color', 'Bar tip colour'],
+  ['gStyle', 'textColor', 'color', 'Song text'],
+  ['gStyle', 'mutedColor', 'color', 'Heading and album text'],
+  ['gStyle', 'panelColor', 'color', 'Panel background'],
+  ['gStyle', 'panelOpacity', 'range', 'Panel opacity', [0, 1, 0.05]],
+  ['gStyle', 'borderWidth', 'range', 'Border thickness (px)', [0, 6, 1]],
+  ['gStyle', 'radius', 'range', 'Corner rounding (px)', [0, 40, 1]],
+  ['gStyle', 'glow', 'range', 'Glow strength', [0, 1, 0.05]],
+  ['gStyle', 'font', 'select', 'Font', [['Bahnschrift','Bahnschrift'],['Segoe UI','Segoe UI'],['Arial','Arial'],['Impact','Impact'],['Georgia','Georgia'],['Trebuchet MS','Trebuchet MS'],['Consolas','Consolas']]],
+
+  ['gBars', 'barStyle', 'select', 'Bar style', [['segmented','Stepped segments'],['solid','Solid bars']]],
+  ['gBars', 'barCount', 'range', 'Number of bars', [8, 96, 1]],
+  ['gBars', 'barHeight', 'range', 'Bar height (px)', [16, 140, 1]],
+  ['gBars', 'sensitivity', 'range', 'Sensitivity', [0.2, 3, 0.05]],
+  ['gBars', 'fallSpeed', 'range', 'Fall speed', [0.2, 6, 0.1]],
+];
+
+let S = {}, ws, sendTimer;
+const inputs = {};
+
+function build() {
+  for (const [grid, key, type, text, opts] of FIELDS) {
+    const g = document.getElementById(grid);
+    let el, wrap;
+    if (type === 'check') {
+      wrap = document.createElement('label'); wrap.className = 'c';
+      el = document.createElement('input'); el.type = 'checkbox';
+      wrap.append(el, document.createTextNode(text));
+    } else if (type === 'color') {
+      wrap = document.createElement('label'); wrap.className = 'col';
+      el = document.createElement('input'); el.type = 'color';
+      wrap.append(el, document.createTextNode(text));
+    } else {
+      wrap = document.createElement('label'); wrap.className = 'f';
+      const span = document.createElement('span'); span.textContent = text;
+      wrap.append(span);
+      if (type === 'select') {
+        el = document.createElement('select');
+        for (const [v, t] of opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; el.append(o); }
+        wrap.append(document.createElement('i'), el);
+      } else if (type === 'text') {
+        el = document.createElement('input'); el.type = 'text'; el.maxLength = 120;
+        wrap.append(document.createElement('i'), el);
+      } else {
+        el = document.createElement('input'); el.type = 'range';
+        [el.min, el.max, el.step] = opts;
+        const out = document.createElement('output');
+        wrap.append(out, el);
+        el._out = out;
+      }
+    }
+    el.dataset.key = key; el.dataset.type = type;
+    el.addEventListener('input', onInput);
+    inputs[key] = el;
+    g.append(wrap);
+  }
+}
+
+function fmt(v) { return Number.isInteger(+v) ? String(v) : (+v).toFixed(2); }
+
+function fill() {
+  for (const [key, el] of Object.entries(inputs)) {
+    if (!(key in S)) continue;
+    if (document.activeElement === el && el.dataset.type === 'text') continue;
+    if (el.type === 'checkbox') el.checked = !!S[key]; else el.value = S[key];
+    if (el._out) el._out.textContent = fmt(S[key]);
+  }
+  inputs.idleSeconds.disabled = !S.hideWhenIdle;
+  inputs.label.disabled = !S.showLabel;
+}
+
+function onInput(e) {
+  const el = e.target, key = el.dataset.key;
+  S[key] = el.type === 'checkbox' ? el.checked : (el.type === 'range' ? +el.value : el.value);
+  if (el._out) el._out.textContent = fmt(S[key]);
+  fill();
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(() => send({ t: 'setSettings', s: S }), 60);
+}
+
+function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
+
+function setDot(id, state, text) {
+  const d = document.getElementById(id);
+  d.className = 'dot ' + (state === 'ok' ? 'ok' : state === 'starting' ? '' : 'bad');
+  document.getElementById(id + 'Text').textContent = text;
+}
+
+let lastStatus = {}, lastTrack = null;
+function showStatus() {
+  const a = lastStatus.audio || 'starting', m = lastStatus.media || 'starting';
+  const lv = lastStatus.audioLevel;
+  const silent = a === 'ok' && lv && lv.level === 0;
+  const playing = lastTrack && lastTrack.status === 'Playing';
+  if (lv) document.getElementById('meterFill').style.width = lv.level + '%';
+  const where = (S.audioDevice ? 'the chosen device' : 'this PC');
+  let at;
+  if (a === 'starting') at = 'Starting';
+  else if (a !== 'ok') at = 'Could not capture audio: ' + a;
+  else if (silent && playing) at = `Listening to ${where}, but hearing silence. Try another option under "Sound for the bars".`;
+  else at = `Listening to ${where}` + (lv ? ` (level ${lv.level})` : '');
+  setDot('sAudio', a === 'ok' && !(silent && playing) ? 'ok' : a === 'starting' ? 'starting' : 'bad', at);
+  fillDevices(lastStatus.devices || []);
+  let mt;
+  if (m === 'starting') mt = 'Starting';
+  else if (m !== 'ok') mt = 'Could not read song info: ' + m;
+  else if (lastTrack && (lastTrack.title || lastTrack.artist)) {
+    const app = (lastTrack.app || '').replace(/\.exe$/i, '').split(/[!\\]/).pop();
+    mt = `${lastTrack.status === 'Playing' ? 'Playing' : lastTrack.status || 'Stopped'}: ${[lastTrack.title, lastTrack.artist, lastTrack.album].filter(Boolean).join('  /  ')}${app ? '  (from ' + app + ')' : ''}`;
+  } else mt = 'Nothing playing right now';
+  setDot('sMedia', m === 'ok' ? 'ok' : m === 'starting' ? 'starting' : 'bad', mt);
+}
+
+function fillDevices(devs) {
+  const sel = document.getElementById('audioDevice');
+  const key = JSON.stringify(devs) + '|' + (S.audioDevice || '');
+  if (sel.dataset.key === key) return;
+  sel.dataset.key = key;
+  while (sel.options.length > 1) sel.remove(1);
+  for (const d of devs) { const o = document.createElement('option'); o.value = d.id; o.textContent = d.label; sel.append(o); }
+  if (S.audioDevice && !devs.some(d => d.id === S.audioDevice)) {
+    const o = document.createElement('option'); o.value = S.audioDevice; o.textContent = 'Saved device (not connected)'; sel.append(o);
+  }
+  sel.value = S.audioDevice || '';
+}
+document.getElementById('audioDevice').addEventListener('change', (e) => {
+  S.audioDevice = e.target.value; send({ t: 'setSettings', s: S }); showStatus();
+});
+
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === 'settings') { S = m.s; fill(); showStatus(); }
+    else if (m.t === 'status') { lastStatus = m; showStatus(); }
+    else if (m.t === 'track') { lastTrack = m; showStatus(); }
+  };
+  ws.onclose = () => setTimeout(connect, 1500);
+}
+
+function fitPreview() {
+  const box = document.getElementById('preview');
+  document.getElementById('frame').style.transform = `scale(${box.clientWidth / 1920})`;
+}
+
+document.getElementById('url').textContent = `http://${location.host}/overlay`;
+document.getElementById('copy').onclick = async () => {
+  const b = document.getElementById('copy');
+  try { await navigator.clipboard.writeText(document.getElementById('url').textContent); b.textContent = 'Copied'; }
+  catch (_) { b.textContent = 'Select and copy the link'; }
+  setTimeout(() => (b.textContent = 'Copy link'), 1800);
+};
+document.getElementById('reset').onclick = () => { if (confirm('Reset all settings to defaults?')) send({ t: 'resetSettings' }); };
+window.addEventListener('resize', fitPreview);
+
+build(); connect(); fitPreview();
+</script>
+</body>
+</html>

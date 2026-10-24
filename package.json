@@ -1,0 +1,11 @@
+{
+  "name": "now-playing-overlay",
+  "productName": "Now Playing Overlay",
+  "version": "1.0.1",
+  "description": "Stream overlay showing the song playing on this PC with a spectrum visualiser",
+  "main": "main.js",
+  "private": true,
+  "dependencies": {
+    "ws": "8.18.0"
+  }
+}
