@@ -1,0 +1,33 @@
+name: Build and release
+
+# Push a tag like v1.0.2 (matching the version in package.json) to build the
+# Windows zip and publish it as a GitHub release.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build Windows zip
+        run: bash build/build.sh
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then TAG="v$(node -p "require('./package.json').version")"; fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/NowPlayingOverlay.zip --clobber
+          else
+            gh release create "$TAG" dist/NowPlayingOverlay.zip --title "Now Playing Overlay ${TAG#v}" --notes-file build/release-notes.md --target "$GITHUB_SHA"
+          fi
