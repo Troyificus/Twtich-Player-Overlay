@@ -10,7 +10,7 @@ It doesn't play music itself. It listens to whatever is playing on your PC, so i
 
 **[Download the latest version (Windows 10 and 11)](https://github.com/Troyificus/twtich-player-overlay/releases/latest/download/NowPlayingOverlay.zip)**
 
-You can also see every version on the [Releases page](https://github.com/Troyificus/twtich-player-overlay/releases).
+Only the current version stays on the [Releases page](https://github.com/Troyificus/twtich-player-overlay/releases). What changed in each one is in the [changelog](CHANGELOG.md).
 
 ## Getting started
 
