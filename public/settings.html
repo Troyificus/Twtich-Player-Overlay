@@ -241,6 +241,10 @@ function showStatus() {
     const app = (lastTrack.app || '').replace(/\.exe$/i, '').split(/[!\\]/).pop();
     mt = `${lastTrack.status === 'Playing' ? 'Playing' : lastTrack.status || 'Stopped'}: ${[lastTrack.title, lastTrack.artist, lastTrack.album].filter(Boolean).join('  /  ')}${app ? '  (from ' + app + ')' : ''}`;
   } else mt = 'Nothing playing right now';
+  // Album art is read by a helper that has to compile once on first run. If
+  // that could not happen, song info is still fine, so say so here instead of
+  // leaving the art silently missing with no explanation anywhere.
+  if (lastStatus.artNote) mt += `  -  no album art: ${lastStatus.artNote}`;
   setDot('sMedia', m === 'ok' ? 'ok' : m === 'starting' ? 'starting' : 'bad', mt);
 }
 

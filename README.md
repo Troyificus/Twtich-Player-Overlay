@@ -37,6 +37,7 @@ The app window lets you change the corner, size, colours, font, which details ar
 - **VLC** needs the free [vlc-win10smtc](https://github.com/spmn/vlc-win10smtc) plugin. Copy `libwin10smtc_plugin.dll` into `VLC\plugins\misc`, then in VLC go to Tools > Preferences > Show settings: All > Interface > Control interfaces, tick **Windows SMTC integration**, and click Save.
 - YouTube videos usually have no album, and the "artist" is the channel name. The **Split "Artist - Song" titles** option tidies titles such as "Artist - Song (Official Video)" into separate lines.
 - If two players are running, the one that's playing wins.
+- **Album art** is read by a tiny helper the app compiles the first time it runs, using components that are already part of Windows. Nothing is downloaded and nothing needs installing. If that ever fails, the Status panel says so and everything except the art keeps working.
 
 ## Troubleshooting
 
@@ -65,7 +66,7 @@ Make sure the app is running, then right click the source in Streamlabs and choo
 It's an Electron app:
 
 - `capture.html` captures system audio through Windows loopback (or a chosen input device) and turns it into 64 frequency bands.
-- `media.ps1` reads Windows' System Media Transport Controls for the title, artist, album and art.
+- `media.ps1` reads Windows' System Media Transport Controls for the title, artist and album. The album art is read by a small C# helper embedded in that script, which it compiles on first run into the app's user-data folder: PowerShell can see the thumbnail but cannot get the bytes out of it (the reasons are listed in the script).
 - `server.js` serves the overlay and settings pages on `127.0.0.1:8765` and streams live data over WebSocket.
 - `public/overlay.html` is the Browser Source page; `public/settings.html` is the control panel.
 

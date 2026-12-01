@@ -2,3 +2,6 @@ node_modules/
 .demo-settings.json
 *.zip
 dist/
+# the album-art helper media.ps1 compiles beside itself
+media-art-*.dll
+media-art-*.cs

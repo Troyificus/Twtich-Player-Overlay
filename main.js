@@ -25,6 +25,9 @@ function startMediaWatcher() {
     let m; try { m = JSON.parse(line.replace(/^﻿/, '')); } catch (_) { return; }
     if (m.type === 'ready') server.setStatus({ media: 'ok' });
     else if (m.type === 'error') server.setStatus({ media: m.message || 'unknown error' });
+    // Song info still works and album art does not, so this is a note
+    // alongside the song info rather than an error in place of it.
+    else if (m.type === 'artwarn') server.setStatus({ artNote: m.message || 'unknown error' });
     else if (m.type === 'track') {
       server.setStatus({ media: 'ok' });
       server.pushTrack({ status: m.status, title: m.title || '', artist: m.artist || '', album: m.album || '', app: m.app || '', art: m.art || '' });
